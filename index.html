@@ -53,7 +53,7 @@ const $ = id => document.getElementById(id);
 const API = 'https://generativelanguage.googleapis.com/v1beta/';
 const store = {get:k=>{try{return localStorage.getItem(k)||''}catch{return ''}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}};
 const cfg = {key:store.get('key'),model:store.get('model')||'gemini-3.8-flash',repo:store.get('repo'),token:store.get('token'),deep:store.get('deep')};
-let history = [], images = [], search = true;
+let history = [], images = [], search = !store.get('nosearch');
 
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // shortcut: handles code blocks, bold and links only; add a markdown library if tables matter
@@ -162,7 +162,7 @@ async function ask(out){
     // Google Search is paid-only for Gemini 3+, and free keys get 429 for it.
     const r = await call(request()).catch(e => {
       if (e.status !== 429 || !search) throw e;
-      search = false;
+      search = false; store.set('nosearch','1');
       return call(request()).then(ok => { add('note', 'البحث بالإنترنت غير متاح لمفتاحك المجاني، الرد بدون بحث'); return ok; });
     });
     const res = await read(r, t => { if (t){ out.innerHTML = md(t); out.scrollIntoView({block:'end'}); } });
@@ -254,7 +254,7 @@ async function models(){
 function openCfg(){ for (const k of ['key','repo','token']) $(k).value = cfg[k]; $('deep').checked = !!cfg.deep; models(); $('dlg').showModal(); }
 $('cfg').onclick = openCfg;
 $('save').onclick = () => {
-  search = true;
+  search = true; store.set('nosearch','');
   for (const k of ['key','model','repo','token']){ cfg[k] = $(k).value.trim(); store.set(k, cfg[k]); }
   cfg.deep = $('deep').checked ? '1' : ''; store.set('deep', cfg.deep);
   cfg.repo = cfg.repo.replace(/^https:\/\/github\.com\//,'').replace(/(\.git)?\/*$/,'');
