@@ -1,0 +1,8 @@
+plugins { id "com.android.application" version "8.7.3" }
+android {
+    namespace "app.myassistant"
+    compileSdk 35
+    defaultConfig { applicationId "app.myassistant"; minSdk 24; targetSdk 34; versionCode 1; versionName "1.0" }
+    // shortcut: debug-signed, a new key each build; add a stored release key before publishing to a store
+    buildTypes { debug { debuggable false } }
+}
