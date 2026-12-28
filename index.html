@@ -109,11 +109,20 @@ function trim(){
 
 // Each model has its own free quota, so a busy or exhausted one hands over to the next.
 const BACKUPS = ['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.1-flash-lite'];
-async function call(body){
+const WAIT = 20000, STALL = 90000;
+async function call(body, onTry){
   let status, detail = '';
   for (const model of new Set([cfg.model, ...BACKUPS])){
-    const r = await fetch(API + 'models/' + model + ':streamGenerateContent?alt=sse', {
-      method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':cfg.key}, body});
+    onTry(model);
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), WAIT);
+    let r;
+    try {
+      r = await fetch(API + 'models/' + model + ':streamGenerateContent?alt=sse', {
+        method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':cfg.key}, body, signal:ctl.signal});
+    } catch (e) {
+      status = 0; detail = ctl.signal.aborted ? model + ': no answer' : e.message;
+      continue;
+    } finally { clearTimeout(timer); }
     if (r.ok){
       if (model !== cfg.model) add('note', esc('تم التحويل مؤقتاً إلى ' + model));
       return r;
@@ -122,7 +131,7 @@ async function call(body){
     detail = (await r.clone().json().catch(() => ({}))).error?.message || detail;
     if (![404,429,500,503].includes(status)) throw Error((await r.json().catch(() => ({}))).error?.message || 'خطأ ' + status);
   }
-  throw Object.assign(Error((status === 429 ? 'خلصت الحصة المجانية مؤقتاً، جرّب لاحقاً.' : 'الخدمة غير متاحة الآن (' + status + ').') + '\n' + detail), {status});
+  throw Object.assign(Error((status === 0 ? 'ما وصل رد من Google، تأكد من الإنترنت وجرّب مرة ثانية.' : status === 429 ? 'خلصت الحصة المجانية مؤقتاً، جرّب لاحقاً.' : 'الخدمة غير متاحة الآن (' + status + ').') + '\n' + detail), {status});
 }
 
 async function read(r, onText){
@@ -130,7 +139,10 @@ async function read(r, onText){
   const out = {parts:[], links:[], reason:''};
   let buf = '';
   for (;;){
-    const {value, done} = await reader.read();
+    let timer;
+    const {value, done} = await Promise.race([reader.read(), new Promise((_, no) => timer = setTimeout(() => {
+      reader.cancel(); no(Error('انقطع الرد، جرّب مرة ثانية.'));
+    }, STALL))]).finally(() => clearTimeout(timer));
     buf += value || '';
     const lines = buf.split('\n'); buf = done ? '' : lines.pop();
     for (const line of lines){
@@ -160,10 +172,11 @@ async function ask(out){
         ...(gh && search ? {toolConfig:{includeServerSideToolInvocations:true}} : {})
     });
     // Google Search is paid-only for Gemini 3+, and free keys get 429 for it.
-    const r = await call(request()).catch(e => {
+    const wait = m => { out.textContent = 'يفكر… (' + m + ')'; };
+    const r = await call(request(), wait).catch(e => {
       if (e.status !== 429 || !search) throw e;
       search = false; store.set('nosearch','1');
-      return call(request()).then(ok => { add('note', 'البحث بالإنترنت غير متاح لمفتاحك المجاني، الرد بدون بحث'); return ok; });
+      return call(request(), wait).then(ok => { add('note', 'البحث بالإنترنت غير متاح لمفتاحك المجاني، الرد بدون بحث'); return ok; });
     });
     const res = await read(r, t => { if (t){ out.innerHTML = md(t); out.scrollIntoView({block:'end'}); } });
     if (!res.parts.length) throw Error('ما رجع رد (' + (res.reason || 'سبب غير معروف') + ')');
